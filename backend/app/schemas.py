@@ -64,6 +64,23 @@ class BookingOut(BaseModel):
     status: str
     source: Optional[str] = "manual"
     created_at: datetime
+    review_note: Optional[str] = None
+    reviewed_at: Optional[datetime] = None
+    decision_seen: Optional[bool] = True
 
     class Config:
         from_attributes = True
+
+
+class AdminBookingOut(BookingOut):
+    """Booking plus who asked for it - shown on the administrator's request list."""
+    requester_name: Optional[str] = None
+    requester_email: Optional[str] = None
+    requester_role: Optional[str] = None
+    requester_department: Optional[str] = None
+    room_type: Optional[str] = None
+    building_name: Optional[str] = None
+
+
+class ReviewPayload(BaseModel):
+    note: Optional[str] = None

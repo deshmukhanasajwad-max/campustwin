@@ -417,10 +417,15 @@ tr.rowbtn:hover td{background:var(--bg-panel-2);}
 
     <!-- BOOKING -->
     <section class="view" id="v-booking">
-      <div class="topbar"><div><h1>Book a Resource</h1><div class="sub">Real booking, checked and stored in the database</div></div></div>
+      <div class="topbar"><div><h1 id="bkTitle">Book a Resource</h1><div class="sub" id="bkSub">Requests go to the administrator for approval</div></div></div>
+      <div class="panel" id="adminRequests" style="display:none;">
+        <div class="panel-head"><div><h3>Resource requests</h3><div class="ph-sub">Requests from faculty and students. Approve to confirm the booking; the requester is notified.</div></div></div>
+        <div class="pill-row" id="reqPills"></div>
+        <div id="reqList"><div class="loading-row">Loading...</div></div>
+      </div>
       <div class="grid-2">
         <div class="panel">
-          <div class="panel-head"><h3>New booking request</h3></div>
+          <div class="panel-head"><h3 id="bkFormTitle">New booking request</h3></div>
           <div class="form-grid">
             <div class="field"><label>Building</label><select id="bkBuilding"></select></div>
             <div class="field"><label>Room type</label><select id="bkType"></select></div>
@@ -432,8 +437,9 @@ tr.rowbtn:hover td{background:var(--bg-panel-2);}
             </select></div>
             <div class="field" style="grid-column:1/-1;"><label>Purpose</label><input type="text" id="bkPurpose" placeholder="e.g. Lab Session, Seminar, Meeting"></div>
           </div>
-          <div style="margin-top:16px;"><button class="btn primary" onclick="submitBooking()">Check &amp; Request Booking</button></div>
+          <div style="margin-top:16px;"><button class="btn primary" id="bkSubmitBtn" onclick="submitBooking()">Send request to admin</button></div>
           <div class="field-error" id="bkError"></div>
+          <div class="help" id="bkHelp">Your request is <b>Pending</b> until an administrator approves it. You'll see a confirmation here as soon as it is decided.</div>
         </div>
         <div class="panel">
           <div class="panel-head"><h3>Matching resources</h3><div class="ph-sub">Lowest-utilization candidates for this building/type</div></div>
@@ -441,7 +447,7 @@ tr.rowbtn:hover td{background:var(--bg-panel-2);}
         </div>
       </div>
       <div class="panel">
-        <div class="panel-head"><h3>My bookings</h3></div>
+        <div class="panel-head"><h3>My bookings &amp; requests</h3></div>
         <div id="myBookings"><div class="loading-row">Loading...</div></div>
       </div>
     </section>
@@ -599,6 +605,7 @@ async function login(){
   }
 }
 function logout(){
+  stopRequestWatcher();
   TOKEN = null; ME = null;
   localStorage.removeItem('ct_token');
   document.getElementById('app').classList.remove('active');
@@ -634,10 +641,12 @@ async function enterApp(){
   document.getElementById('uRole').textContent = ME.role;
   document.getElementById('uAvatar').textContent = ME.name[0];
   ttFilter = null;
+  ttFilter = null; reqFilter = null;
   buildNav(ME.role);
   goView('overview');
   loadEverything();
   refreshTimetableBadge();
+  startRequestWatcher();
 }
 function buildNav(role){
   const nav = document.getElementById('sbNav'); nav.innerHTML='';
@@ -656,7 +665,7 @@ function goView(id){
   if(id==='resources') renderResourceTable(1);
   if(id==='schedule') renderSchedule();
   if(id==='predict') renderPrediction();
-  if(id==='booking') loadMyBookings();
+  if(id==='booking') openBookingView();
   if(id==='timetable') renderTimetables();
   if(id==='insights') renderInsights();
 }
@@ -886,20 +895,145 @@ async function submitBooking(){
     time_slot: document.getElementById('bkSlot').value,
     purpose: document.getElementById('bkPurpose').value || 'General use',
   };
+  if(!payload.date){ errEl.textContent = 'Pick a date.'; return; }
   try{
     const booking = await api('/bookings', {method:'POST', body: JSON.stringify(payload)});
-    toast('Booking confirmed for '+booking.room_id+' on '+booking.date+', '+booking.time_slot);
+    toast(booking.status==='Confirmed'
+      ? 'Booked '+booking.room_id+' on '+booking.date+', '+booking.time_slot
+      : 'Request for '+booking.room_id+' sent to the administrator for approval');
     loadMyBookings();
   }catch(e){ errEl.textContent = e.message; }
 }
-async function loadMyBookings(){
-  const data = await api('/bookings/mine');
-  const el = document.getElementById('myBookings');
-  if(!data.length){ el.innerHTML = `<div class="empty"><div class="ic">&#128197;</div>No bookings yet.</div>`; return; }
-  el.innerHTML = data.map(bk=>`
-    <div class="list-card"><div><div class="lc-t">${esc(bk.room_id)} · ${esc(bk.purpose)}</div><div class="lc-s">${bk.date} · ${bk.time_slot}</div></div>
-    <span class="badge ${bk.status==='Confirmed'?'ok':'bad'}">${bk.status}</span></div>`).join('');
+
+// ───────────── Resource requests (admin approval) ─────────────
+let reqFilter = null;
+let reqTimer = null;
+const BK_BADGE = {Pending:['warn','Awaiting approval'], Confirmed:['ok','Approved'], Rejected:['bad','Rejected'], Cancelled:['mid','Cancelled']};
+function bkBadge(s){ const b = BK_BADGE[s]||['mid',s]; return `<span class="badge ${b[0]}">${esc(b[1])}</span>`; }
+
+function openBookingView(){
+  const admin = isAdmin();
+  document.getElementById('bkTitle').textContent = admin ? 'Bookings & Requests' : (ME && ME.role==='faculty' ? 'Book a Resource' : 'Request a Resource');
+  document.getElementById('bkSub').textContent = admin
+    ? 'Approve or reject resource requests from faculty and students'
+    : 'Requests go to the administrator for approval';
+  document.getElementById('bkFormTitle').textContent = admin ? 'Book a resource (confirmed immediately)' : 'New booking request';
+  document.getElementById('bkSubmitBtn').textContent = admin ? 'Book resource' : 'Send request to admin';
+  document.getElementById('bkHelp').style.display = admin ? 'none' : '';
+  document.getElementById('adminRequests').style.display = admin ? '' : 'none';
+  const d = document.getElementById('bkDate'); if(d && !d.value) d.value = new Date().toISOString().slice(0,10);
+  if(admin) renderRequests();
+  loadMyBookings();
 }
+
+async function loadMyBookings(){
+  const el = document.getElementById('myBookings');
+  let data;
+  try{ data = await api('/bookings/mine'); }catch(e){ el.innerHTML = '<div class="err-box">Could not load bookings: '+esc(e.message)+'</div>'; return; }
+  if(!data.length){ el.innerHTML = `<div class="empty"><div class="ic">&#128197;</div>No bookings yet.</div>`; return; }
+  el.innerHTML = data.map(bk=>{
+    const note = bk.review_note ? `<div class="tt-sub">Admin note: ${esc(bk.review_note)}</div>` : '';
+    const msg = bk.status==='Pending' ? '<div class="tt-sub warn">Waiting for the administrator to approve.</div>'
+      : bk.status==='Confirmed' && bk.reviewed_at ? '<div class="tt-sub" style="color:var(--cyan)">Confirmed by the administrator.</div>' : '';
+    const cancel = (bk.status==='Pending'||bk.status==='Confirmed')
+      ? `<button class="btn danger" onclick="cancelMyBooking(${bk.id})">${bk.status==='Pending'?'Withdraw':'Cancel'}</button>` : '';
+    return `<div class="list-card"><div><div class="lc-t">${esc(bk.room_id)} · ${esc(bk.purpose)}</div><div class="lc-s">${esc(bk.date)} · ${esc(bk.time_slot)}</div>${msg}${note}</div>
+      <div style="display:flex; gap:10px; align-items:center;">${bkBadge(bk.status)}${cancel}</div></div>`;
+  }).join('');
+}
+async function cancelMyBooking(id){
+  if(!confirm('Cancel this booking request?')) return;
+  try{ await api('/bookings/'+id, {method:'DELETE'}); toast('Cancelled'); loadMyBookings(); if(isAdmin()){ renderRequests(); refreshRequestBadge(); } }
+  catch(e){ toast(e.message); }
+}
+
+async function renderRequests(){
+  if(!isAdmin()) return;
+  if(reqFilter===null) reqFilter = 'Pending';
+  document.getElementById('reqPills').innerHTML = [['Pending','Pending'],['Confirmed','Approved'],['Rejected','Rejected'],['','All']]
+    .map(([v,l])=>`<button class="pill ${reqFilter===v?'on':''}" onclick="reqFilter='${v}'; renderRequests();">${l}</button>`).join('');
+  const el = document.getElementById('reqList');
+  try{
+    const list = await api('/bookings'+(reqFilter?'?status='+reqFilter:''));
+    if(!list.length){ el.innerHTML = `<div class="empty"><div class="ic">&#9989;</div>${reqFilter==='Pending'?'No pending requests - you are all caught up.':'Nothing to show.'}</div>`; return; }
+    el.innerHTML = list.map(r=>{
+      const who = `${esc(r.requester_name||'Unknown')} <span class="ins-cat">${esc(r.requester_role||'')}${r.requester_department?' · '+esc(r.requester_department):''}</span>`;
+      const where = `${esc(r.room_id)}${r.room_type?' · '+esc(r.room_type):''}${r.building_name?' · '+esc(r.building_name):''}`;
+      const actions = r.status==='Pending' ? `
+        <div class="tt-actions" style="margin-top:10px; width:100%;">
+          <input type="text" id="reqNote${r.id}" placeholder="Optional note to the requester">
+          <button class="btn primary" onclick="reviewRequest(${r.id},'approve')">Approve</button>
+          <button class="btn danger" onclick="reviewRequest(${r.id},'reject')">Reject</button>
+        </div>` : (r.review_note ? `<div class="tt-sub">Note: ${esc(r.review_note)}</div>` : '');
+      return `<div class="list-card" style="align-items:flex-start;"><div style="flex:1; min-width:240px;">
+        <div class="lc-t">${where}</div>
+        <div class="lc-s">${esc(r.date)} · ${esc(r.time_slot)} · ${esc(r.purpose)}</div>
+        <div class="lc-s">Requested by ${who} · ${esc(r.requester_email||'')}</div>${actions}</div>${bkBadge(r.status)}</div>`;
+    }).join('');
+  }catch(e){ el.innerHTML = '<div class="err-box">Could not load requests: '+esc(e.message)+'</div>'; }
+}
+async function reviewRequest(id, action){
+  const noteEl = document.getElementById('reqNote'+id);
+  const note = noteEl ? noteEl.value.trim() : '';
+  try{
+    await api('/bookings/'+id+'/'+action, {method:'POST', body: JSON.stringify({note})});
+    toast(action==='approve' ? 'Request approved - the requester has been notified' : 'Request rejected - the requester has been notified');
+  }catch(e){ toast(e.message); }
+  renderRequests(); refreshRequestBadge();
+}
+async function refreshRequestBadge(){
+  if(!isAdmin()) return;
+  const nav = document.getElementById('nav-booking'); if(!nav) return;
+  const old = nav.querySelector('.nav-badge'); if(old) old.remove();
+  try{
+    const r = await api('/bookings/pending-count');
+    if(r.count){ const b=document.createElement('span'); b.className='nav-badge'; b.textContent=r.count; nav.appendChild(b); }
+    return r.count;
+  }catch(e){}
+}
+
+// Requester side: show the administrator's decision (confirmation / rejection) once.
+async function checkDecisions(){
+  if(!ME || isAdmin()) return;
+  let list;
+  try{ list = await api('/bookings/mine'); }catch(e){ return; }
+  const fresh = list.filter(b=>b.decision_seen===false && (b.status==='Confirmed'||b.status==='Rejected'));
+  if(!fresh.length || document.getElementById('modalBg').classList.contains('active')) return;
+  const rows = fresh.map(b=>{
+    const ok = b.status==='Confirmed';
+    return `<div class="alert-item"><div class="ai-ic" style="background:${ok?'rgba(79,214,200,.14)':'rgba(239,111,126,.16)'}; color:${ok?'var(--cyan)':'var(--rose)'}">${ok?'&#10003;':'&#10005;'}</div>
+      <div><div class="ai-t">${ok?'Confirmed':'Not approved'}: ${esc(b.room_id)}</div>
+      <div class="ai-d">${esc(b.date)} · ${esc(b.time_slot)} · ${esc(b.purpose)}</div>
+      ${b.review_note?'<div class="ai-d">Admin note: '+esc(b.review_note)+'</div>':''}</div></div>`;
+  }).join('');
+  document.getElementById('modalBody').innerHTML = `<h3>Update on your resource request${fresh.length>1?'s':''}</h3>
+    <div style="margin:14px 0;">${rows}</div>
+    <button class="btn primary" onclick="ackDecisions()">OK</button>`;
+  document.getElementById('modalBg').classList.add('active');
+}
+async function ackDecisions(){
+  try{ await api('/bookings/mine/ack', {method:'POST'}); }catch(e){}
+  closeModal();
+  if(document.getElementById('v-booking').classList.contains('active')) loadMyBookings();
+}
+function startRequestWatcher(){
+  stopRequestWatcher();
+  let lastCount = null;
+  const tick = async ()=>{
+    if(isAdmin()){
+      const c = await refreshRequestBadge();
+      // re-render the list only when something changed, so a note being typed isn't wiped
+      if(c !== lastCount && lastCount !== null && document.getElementById('v-booking').classList.contains('active')) renderRequests();
+      lastCount = c;
+    }else{
+      await checkDecisions();
+      if(document.getElementById('v-booking').classList.contains('active') && !document.getElementById('modalBg').classList.contains('active')) loadMyBookings();
+    }
+  };
+  tick();
+  reqTimer = setInterval(tick, 20000);
+}
+function stopRequestWatcher(){ if(reqTimer){ clearInterval(reqTimer); reqTimer = null; } }
 
 let scheduleFilter = '';
 async function renderSchedule(){

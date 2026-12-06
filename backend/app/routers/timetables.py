@@ -386,7 +386,7 @@ def approve_timetable(tid: int, body: ReviewBody = ReviewBody(), db: Session = D
     busy: dict[str, set[tuple[date, str]]] = {}
     for room_id, d, slot in (
         db.query(models.Booking.room_id, models.Booking.date, models.Booking.time_slot)
-        .filter(models.Booking.status != "Cancelled",
+        .filter(models.Booking.status == "Confirmed",   # pending/rejected/cancelled requests don't hold a room
                 models.Booking.date >= t.valid_from, models.Booking.date <= t.valid_to).all()
     ):
         busy.setdefault(room_id, set()).add((d, slot))

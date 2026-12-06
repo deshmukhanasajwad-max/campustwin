@@ -1,5 +1,5 @@
 from sqlalchemy import (
-    Column, Integer, String, Float, Date, DateTime, ForeignKey, Text, func
+    Column, Integer, String, Float, Date, DateTime, ForeignKey, Text, Boolean, func
 )
 from sqlalchemy.orm import relationship
 from .database import Base
@@ -14,7 +14,7 @@ class User(Base):
     role = Column(String, nullable=False)  # administrator | faculty | student
     department = Column(String, nullable=True)
 
-    bookings = relationship("Booking", back_populates="user")
+    bookings = relationship("Booking", back_populates="user", foreign_keys="Booking.user_id")
 
 
 class Resource(Base):
@@ -64,6 +64,7 @@ class Booking(Base):
     date = Column(Date, index=True)
     time_slot = Column(String, index=True)
     purpose = Column(String)
+    # Pending (waiting for an administrator) | Confirmed | Rejected | Cancelled
     status = Column(String, default="Confirmed")
     # "manual" = made through the booking form; "timetable" = generated when an
     # administrator approved a timetable.
@@ -71,7 +72,15 @@ class Booking(Base):
     timetable_entry_id = Column(Integer, nullable=True, index=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
-    user = relationship("User", back_populates="bookings")
+    # Administrator review of a faculty/student request.
+    review_note = Column(Text, nullable=True)
+    reviewed_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    reviewed_at = Column(DateTime(timezone=True), nullable=True)
+    # False while the requester has not yet been shown the administrator's decision.
+    decision_seen = Column(Boolean, default=True)
+
+    user = relationship("User", back_populates="bookings", foreign_keys=[user_id])
+    reviewer = relationship("User", foreign_keys=[reviewed_by])
     resource = relationship("Resource", back_populates="bookings")
 
 

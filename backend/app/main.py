@@ -28,6 +28,12 @@ def _migrate():
         conn.execute(text("ALTER TABLE bookings ADD COLUMN IF NOT EXISTS source VARCHAR DEFAULT 'manual'"))
         conn.execute(text("ALTER TABLE bookings ADD COLUMN IF NOT EXISTS timetable_entry_id INTEGER"))
         conn.execute(text("UPDATE bookings SET source='manual' WHERE source IS NULL"))
+        # Admin approval of resource requests
+        conn.execute(text("ALTER TABLE bookings ADD COLUMN IF NOT EXISTS review_note TEXT"))
+        conn.execute(text("ALTER TABLE bookings ADD COLUMN IF NOT EXISTS reviewed_by INTEGER"))
+        conn.execute(text("ALTER TABLE bookings ADD COLUMN IF NOT EXISTS reviewed_at TIMESTAMPTZ"))
+        conn.execute(text("ALTER TABLE bookings ADD COLUMN IF NOT EXISTS decision_seen BOOLEAN DEFAULT TRUE"))
+        conn.execute(text("UPDATE bookings SET decision_seen=TRUE WHERE decision_seen IS NULL"))
 
 
 @app.on_event("startup")
