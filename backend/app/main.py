@@ -83,4 +83,13 @@ def _find_frontend_dir() -> str:
     raise RuntimeError("frontend/index.html not found; set FRONTEND_DIR")
 
 
-app.mount("/", StaticFiles(directory=_find_frontend_dir(), html=True), name="frontend")
+class _RevalidatingStatic(StaticFiles):
+    """Ask browsers to re-check the page on every load (cheap 304 when unchanged),
+    so a redeploy is visible immediately instead of after a hard refresh."""
+    async def get_response(self, path, scope):
+        response = await super().get_response(path, scope)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
+app.mount("/", _RevalidatingStatic(directory=_find_frontend_dir(), html=True), name="frontend")
