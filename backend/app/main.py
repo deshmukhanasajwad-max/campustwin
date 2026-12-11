@@ -7,7 +7,7 @@ from sqlalchemy import text
 from .database import engine, Base, SessionLocal
 from . import models  # noqa: F401  (ensures models are registered on Base)
 from . import seed_data
-from .routers import auth, resources, bookings, analytics, predictions, alerts, reports, timetables, insights
+from .routers import auth, resources, bookings, analytics, predictions, alerts, reports, timetables, insights, dbviewer
 
 app = FastAPI(title="CampusTwin API", version="1.0")
 
@@ -60,6 +60,7 @@ app.include_router(alerts.router)
 app.include_router(reports.router)
 app.include_router(timetables.router)
 app.include_router(insights.router)
+app.include_router(dbviewer.router)
 
 
 @app.get("/api/health")

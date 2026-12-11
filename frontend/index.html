@@ -511,6 +511,19 @@ tr.rowbtn:hover td{background:var(--bg-panel-2);}
     </section>
 
     <!-- TIMETABLES -->
+    <section class="view" id="v-database">
+      <div class="topbar"><div><h1>Database</h1><div class="sub" id="dbSub">Connected PostgreSQL database (read-only view)</div></div></div>
+      <div class="panel">
+        <div class="panel-head"><div><h3>Tables</h3><div class="ph-sub">Click a table to see its columns and rows. Passwords are never shown.</div></div></div>
+        <div id="dbTables"><div class="loading-row">Loading...</div></div>
+      </div>
+      <div class="panel" id="dbDetail" style="display:none;">
+        <div class="panel-head"><div><h3 id="dbDetailTitle"></h3><div class="ph-sub" id="dbDetailSub"></div></div>
+          <div class="top-actions"><button class="btn" id="dbPrev" onclick="dbPage(-1)">&larr; Previous</button><button class="btn" id="dbNext" onclick="dbPage(1)">Next &rarr;</button></div></div>
+        <div id="dbGrid" style="overflow-x:auto;"></div>
+      </div>
+    </section>
+
     <section class="view" id="v-timetable">
       <div class="topbar">
         <div><h1 id="ttTitle">Timetables</h1><div class="sub" id="ttSub"></div></div>
@@ -618,6 +631,7 @@ const NAV = {
     {sec:'Manage'}, {id:'timetable', label:'Timetable Approvals', ic:'&#128467;'}, {id:'resources', label:'Resources', ic:'&#128196;'}, {id:'booking', label:'Bookings', ic:'&#128197;'},
     {sec:'Intelligence'}, {id:'insights', label:'AI Insights', ic:'&#10024;'}, {id:'analytics', label:'Utilization', ic:'&#128200;'}, {id:'predict', label:'Predictions', ic:'&#129504;'},
     {id:'alerts', label:'Alerts', ic:'&#9888;'}, {id:'reports', label:'Reports', ic:'&#128190;'},
+    {sec:'System'}, {id:'database', label:'Database', ic:'&#128451;'},
   ],
   faculty: [
     {sec:'Digital Twin'}, {id:'overview', label:'Overview', ic:'&#9673;'}, {id:'twin', label:'Twin Map', ic:'&#128506;'},
@@ -668,6 +682,7 @@ function goView(id){
   if(id==='booking') openBookingView();
   if(id==='timetable') renderTimetables();
   if(id==='insights') renderInsights();
+  if(id==='database') loadDatabaseView();
 }
 
 function fmtN(n){ return Number(n).toLocaleString(); }
@@ -903,6 +918,43 @@ async function submitBooking(){
       : 'Request for '+booking.room_id+' sent to the administrator for approval');
     loadMyBookings();
   }catch(e){ errEl.textContent = e.message; }
+}
+
+// ───────────── Database viewer (admin, read-only) ─────────────
+let dbCur = null, dbOffset = 0; const DB_PAGE = 20;
+async function loadDatabaseView(){
+  const el = document.getElementById('dbTables');
+  try{
+    const d = await api('/admin/database');
+    document.getElementById('dbSub').textContent = d.engine+' · database "'+d.database+'" · '+d.tables.length+' tables';
+    el.innerHTML = d.tables.map(t=>{
+      const cols = t.columns.filter(c=>!c.hidden).map(c=>esc(c.name)+' <span class="ins-cat">'+esc(c.type)+'</span>').join(' · ');
+      const keys = (t.primary_key.length?'Primary key: '+esc(t.primary_key.join(', ')):'') + (t.foreign_keys.length?' &nbsp; Links: '+esc(t.foreign_keys.join('; ')):'');
+      return `<div class="list-card" style="cursor:pointer; align-items:flex-start;" onclick="openDbTable('${esc(t.table)}')">
+        <div style="flex:1; min-width:240px;"><div class="lc-t">${esc(t.table)}</div><div class="lc-s">${cols}</div><div class="lc-s">${keys}</div></div>
+        <span class="badge ok">${t.rows.toLocaleString()} rows</span></div>`;
+    }).join('');
+  }catch(e){ el.innerHTML = '<div class="err-box">Could not load the database: '+esc(e.message)+'</div>'; }
+}
+function dbPage(dir){ if(!dbCur) return; dbOffset = Math.max(0, dbOffset + dir*DB_PAGE); openDbTable(dbCur, true); }
+async function openDbTable(name, keep){
+  if(!keep) dbOffset = 0;
+  dbCur = name;
+  try{
+    const d = await api('/admin/database/'+encodeURIComponent(name)+'?limit='+DB_PAGE+'&offset='+dbOffset);
+    document.getElementById('dbDetail').style.display = '';
+    document.getElementById('dbDetailTitle').textContent = d.table;
+    const from = d.total ? d.offset+1 : 0, to = Math.min(d.offset+d.limit, d.total);
+    document.getElementById('dbDetailSub').textContent = 'Rows '+from+'–'+to+' of '+d.total.toLocaleString();
+    document.getElementById('dbPrev').disabled = d.offset===0;
+    document.getElementById('dbNext').disabled = d.offset+d.limit>=d.total;
+    document.getElementById('dbGrid').innerHTML = '<table style="width:100%; border-collapse:collapse; font-size:12px;"><thead><tr>'
+      + d.columns.map(c=>'<th style="text-align:left; padding:7px 10px; border-bottom:1px solid var(--line); color:var(--text-dim2); white-space:nowrap;">'+esc(c)+'</th>').join('')
+      + '</tr></thead><tbody>'
+      + d.rows.map(r=>'<tr>'+r.map(v=>'<td style="padding:6px 10px; border-bottom:1px solid var(--line); white-space:nowrap; max-width:260px; overflow:hidden; text-overflow:ellipsis;">'+esc(v)+'</td>').join('')+'</tr>').join('')
+      + '</tbody></table>';
+    document.getElementById('dbDetail').scrollIntoView({behavior:'smooth', block:'start'});
+  }catch(e){ toast(e.message); }
 }
 
 // ───────────── Resource requests (admin approval) ─────────────
